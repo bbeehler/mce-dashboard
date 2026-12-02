@@ -4,6 +4,7 @@
 //   POST {action:"build", passcode, event_code, source:"upload", filename, rows:[…]} -> rows from an uploaded attendee report
 //        rows: {first_name,last_name,email,title,company,province,reg_category,checked_in}
 //   POST {action:"get", passcode, event_code}   -> the full report (people included)
+//   POST {action:"summary", event_code}         -> no passcode: the report without names, titles or emails
 //   POST {action:"delete", passcode, event_code}
 //   POST {action:"auto", token}   -> scheduled: builds or refreshes reports for events that ended in the last 14 days
 //        (once a day each, from PheedLoop). Reports built from an uploaded file are never replaced.
@@ -226,6 +227,17 @@ Deno.serve(async (req) => {
     const { data: report } = await db.from("event_reports").select("*").eq("event_code", code).maybeSingle();
     if (!report) return json({ error: "There's no attendee report for that event yet." }, 404, h);
     const { data: people, error } = await db.from("event_attendees").select("*").eq("event_code", code).order("idx");
+    if (error) return json({ error: error.message }, 500, h);
+    return json({ report, people }, 200, h);
+  }
+  // Open to anyone: the report without people's personal details (no names, titles or emails). Company-level
+  // information (company, membership, business type, sector, province, registration type, checked in) is kept so the
+  // charts, company tables and follow-up lists work without a passcode.
+  if (body.action === "summary") {
+    if (!code) return json({ error: "Choose an event." }, 400, h);
+    const { data: report } = await db.from("event_reports").select("*").eq("event_code", code).maybeSingle();
+    if (!report) return json({ error: "There's no attendee report for that event yet." }, 404, h);
+    const { data: people, error } = await db.from("event_attendees").select("idx,company,province,reg_category,checked_in,org_id,org_name,match_method,match_confidence,member_status,member_last_year,via_parent,business_type,sector,segment,wd_affiliation,icar").eq("event_code", code).order("idx");
     if (error) return json({ error: error.message }, 500, h);
     return json({ report, people }, 200, h);
   }

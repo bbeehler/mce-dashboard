@@ -118,7 +118,7 @@ tr:last-child td{border-bottom:0}
 .jump a:hover{color:var(--s1)}
 #tip{position:fixed;z-index:60;background:var(--ink);color:var(--surface);font-size:12px;padding:7px 9px;border-radius:6px;pointer-events:none;max-width:280px}
 @media print{
-  body{background:#fff} .controls,.filters,.jump,#lockCard,.noprint{display:none!important}
+  body{background:#fff} .controls,.filters,.jump,#lockCard,#pLock,.noprint{display:none!important}
   .card{break-inside:avoid;border-color:#ddd} .scroll{max-height:none;overflow:visible} th{position:static}
 }
 </style>
@@ -139,12 +139,7 @@ tr:last-child td{border-bottom:0}
 </div></header>
 
 <main class="wrap">
-  <section class="card lock" id="lockCard">
-    <h2>Enter the passcode</h2>
-    <p class="lead">This report lists people by name, so it needs the Ask-the-data passcode or the upload passcode.</p>
-    <form id="lockForm"><input id="pass" type="password" autocomplete="current-password" placeholder="Passcode" aria-label="Passcode"><button class="btn primary" type="submit">Open the report</button></form>
-    <div class="err" id="lockErr"></div>
-  </section>
+  <section class="card lock" id="lockCard"><p class="lead">Loading the report…</p></section>
 
   <div id="report" hidden>
     <nav class="jump noprint" aria-label="Jump to"><a href="#glance">Event at a glance</a><a href="#who">Who attended</a><a href="#mix">Business type and sector</a><a href="#follow">Follow-up lists</a><a href="#companies">Companies</a><a href="#people">Attendees</a><a href="#notes">How this was built</a></nav>
@@ -188,8 +183,15 @@ tr:last-child td{border-bottom:0}
     <section class="card" id="people" style="margin-top:20px">
       <h2>Attendees</h2>
       <p class="lead" id="pLead"></p>
+      <div id="pLock" class="noprint" hidden>
+        <p class="lead">Names, job titles and emails are private, so this list needs the Ask-the-data passcode or the upload passcode. Everything else on this page is open.</p>
+        <form id="lockForm" style="display:flex;gap:8px;flex-wrap:wrap;max-width:440px"><input id="pass" type="password" autocomplete="current-password" placeholder="Passcode" aria-label="Passcode" style="flex:1;min-width:180px;border:1px solid var(--grid);border-radius:8px;padding:9px 12px;background:var(--surface)"><button class="btn primary" type="submit">Show attendees</button></form>
+        <div class="err" id="lockErr" style="margin-top:6px"></div>
+      </div>
+      <div id="pBody">
       <div class="filters noprint"><input type="search" id="pQ" placeholder="Search name, company or title" aria-label="Search attendees"><span class="seg" id="pSeg"></span><label class="small"><input type="checkbox" id="pPoss"> Possible matches only</label><label class="small" id="pChkWrap"><input type="checkbox" id="pChk"> Checked in only</label></div>
       <div class="tblwrap scroll"><table id="pTbl"></table></div>
+      </div>
     </section>
 
     <section class="card" id="notes" style="margin-top:20px">
@@ -332,6 +334,7 @@ function filteredPeople(){
   const [k,dir]=S.sort.p;return list.sort((a,b)=>String(a[k]??"").localeCompare(String(b[k]??""))*dir||String(a.last_name).localeCompare(String(b.last_name)));
 }
 function renderPeople(){
+  if(!S.full){$("pLead").textContent=`${fmt(S.people.length)} attendees in this report.`;return}
   const list=filteredPeople(),hasChk=S.people.some(p=>p.checked_in!=null);
   $("pChkWrap").hidden=!hasChk;
   $("pLead").textContent=`${fmt(list.length)} of ${fmt(S.people.length)} attendees shown. "Check match" marks a company matched by a similar name or a shared franchise email domain: worth a glance before acting on it.`;
@@ -363,11 +366,12 @@ async function open(code){
   S.ev=S.events.find(e=>e.code===code);
   $("evTitle").textContent=S.ev?S.ev.name:"Event attendee report";
   $("evSub").textContent=S.ev?[dLong(S.ev.start_date)+(S.ev.end_date&&S.ev.end_date!==S.ev.start_date?" – "+dLong(S.ev.end_date):""),S.ev.location].filter(Boolean).join(" · "):"";
-  if(!S.pass){$("lockCard").hidden=false;$("report").hidden=true;return}
-  try{const r=await call({action:"get",event_code:code});S.report=r.report;S.people=r.people||[];}
-  catch(e){if(e.status===401){S.pass=null;$("lockCard").hidden=false;$("report").hidden=true;$("lockErr").textContent="That passcode isn't right.";return}
-    $("report").hidden=true;$("lockCard").hidden=false;$("lockCard").innerHTML=`<h2>No report yet</h2><p class="lead">${esc(e.message)} Build one on the <a href="upload.html#reportCard">Upload data page</a>.</p>`;return}
-  $("lockCard").hidden=true;$("report").hidden=false;$("csvBtn").hidden=false;$("pdfBtn").hidden=false;
+  // Everyone gets the report without names, titles or emails; the passcode adds the attendee list.
+  try{const r=await call({action:"summary",event_code:code});S.report=r.report;S.people=r.people||[];S.full=false}
+  catch(e){$("report").hidden=true;$("lockCard").hidden=false;$("lockCard").innerHTML=`<h2>No report yet</h2><p class="lead">${esc(e.message)} Reports build automatically the day after each event.</p>`;return}
+  if(S.pass){try{const r=await call({action:"get",event_code:code});S.people=r.people||[];S.full=true}catch(e){if(e.status===401)S.pass=null}}
+  $("lockCard").hidden=true;$("report").hidden=false;$("pdfBtn").hidden=false;$("csvBtn").hidden=!S.full;
+  $("pLock").hidden=S.full;$("pBody").hidden=!S.full;
   document.title=`${S.ev?S.ev.name:"Event"} · Attendee report`;
   renderGlance();renderWho();renderFollow();
   segButtons($("coSeg"),S.coFilter,function f(k){S.coFilter=k;segButtons($("coSeg"),k,f);renderCompanies()});
@@ -380,7 +384,7 @@ async function open(code){
     Object.assign(S,{events,snaps,reports});
   }catch(e){$("lockCard").innerHTML='<p class="err">The report data didn\'t load. Refresh in a minute.</p>';return}
   const withR=S.reports.map(r=>S.events.find(e=>e.code===r.event_code)).filter(Boolean).sort((a,b)=>b.start_date.localeCompare(a.start_date));
-  if(!withR.length){$("lockCard").innerHTML='<h2>No attendee reports yet</h2><p class="lead">Build the first one on the <a href="upload.html#reportCard">Upload data page</a>: choose the event, then pull the attendee list from PheedLoop or upload PheedLoop\'s attendee report.</p>';$("evSel").hidden=true;return}
+  if(!withR.length){$("lockCard").innerHTML='<h2>No attendee reports yet</h2><p class="lead">Reports build automatically the day after each event.</p>';$("evSel").hidden=true;return}
   $("evSel").innerHTML=withR.map(e=>`<option value="${e.code}">${esc(e.name)} · ${new Date(e.start_date+"T12:00:00").toLocaleDateString("en-CA",{month:"short",year:"numeric"})}</option>`).join("");
   const want=new URL(location.href).searchParams.get("event");
   const code=withR.some(e=>e.code===want)?want:withR[0].code;$("evSel").value=code;
@@ -388,7 +392,7 @@ async function open(code){
   S.pass=store.get();
   if(S.pass){try{const c=await call({action:"check"});if(!c.ok)S.pass=null}catch(e){S.pass=null}}
   $("lockForm").onsubmit=async ev=>{ev.preventDefault();S.pass=$("pass").value.trim();$("lockErr").textContent="";
-    try{const c=await call({action:"check"});if(!c.ok)throw new Error();store.set(S.pass);open(S.code)}catch(e){S.pass=null;$("lockErr").textContent="That passcode isn't right."}};
+    try{const c=await call({action:"check"});if(!c.ok)throw new Error();store.set(S.pass);await open(S.code);location.hash="people"}catch(e){S.pass=null;$("lockErr").textContent="That passcode isn't right."}};
   ["coQ"].forEach(id=>$(id).addEventListener("input",renderCompanies));
   ["pQ","pPoss","pChk"].forEach(id=>$(id).addEventListener("input",renderPeople));
   $("csvBtn").onclick=downloadCSV;
